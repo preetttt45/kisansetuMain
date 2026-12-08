@@ -1,4 +1,4 @@
-from flask import Flask, render_template, request, session, redirect, url_for, flash
+from flask import Flask, render_template, request, session, redirect, url_for, flash, jsonify
 from database.database import init_db, get_db_connection
 from werkzeug.security import generate_password_hash, check_password_hash
 from datetime import datetime
@@ -8,7 +8,16 @@ from market_prices import (
     build_insight,
     marketplace_average,
 )
+
+from datetime import timedelta
 import math
+from crop_price_predictor import (
+    get_crop_options,
+    get_filter_options,
+    get_prediction,
+    get_latest_data_date
+)
+
 
 app = Flask(__name__)
 
@@ -246,6 +255,149 @@ def crop_recommendation():
     )
 
 
+
+@app.route("/farmer/crop-price-prediction", methods=["GET", "POST"])
+def crop_price_prediction():
+
+    if "user_id" not in session:
+        return redirect(url_for("login"))
+
+    if session.get("role") != "farmer":
+        return "Access denied!", 403
+
+    crops = get_crop_options()
+
+    districts = []
+    markets = []
+    varieties = []
+    grades = []
+
+    selected = {
+        "commodity": "",
+        "district": "",
+        "market": "",
+        "variety": "",
+        "grade": "",
+        "prediction_date": ""
+    }
+
+    result = None
+    error = None
+
+    latest_date = get_latest_data_date()
+    max_prediction_date = (
+        latest_date + timedelta(days=1)
+    ).isoformat()
+
+    if request.method == "POST":
+
+        for field in selected:
+            selected[field] = request.form.get(field, "").strip()
+
+        try:
+            commodity = selected["commodity"]
+            district = selected["district"]
+            market = selected["market"]
+            variety = selected["variety"]
+            grade = selected["grade"]
+            prediction_date = selected["prediction_date"]
+
+            if not all(selected.values()):
+                raise ValueError("Please fill in all fields.")
+
+            # Validate selected crop
+            if commodity not in crops:
+                raise ValueError("Invalid crop selection.")
+
+            # Validate district, market, variety and grade
+            options = get_filter_options(commodity)
+
+            valid_selection = options[
+                (options["District"] == district) &
+                (options["Market"] == market) &
+                (options["Variety"] == variety) &
+                (options["Grade"] == grade)
+            ]
+
+            if valid_selection.empty:
+                raise ValueError("Invalid market or crop details selected.")
+
+            target_date = datetime.strptime(
+                prediction_date, "%Y-%m-%d"
+            ).date()
+
+            if target_date <= latest_date:
+                raise ValueError(
+                    "Select a date after the latest historical data."
+                )
+
+            if target_date > latest_date + timedelta(days=1):
+                raise ValueError(
+                    "Currently, prediction is available only up to "
+                    + max_prediction_date + "."
+                )
+
+            result = get_prediction(
+                commodity,
+                district,
+                market,
+                variety,
+                grade,
+                prediction_date
+            )
+
+        except ValueError as e:
+            error = str(e)
+
+        except Exception as e:
+            print("Crop price prediction error:", e)
+            error = "Unable to generate prediction. Please try another selection."
+
+    # Populate dependent dropdown options
+    if selected["commodity"] in crops:
+        options = get_filter_options(
+            selected["commodity"],
+            selected["district"] or None,
+            selected["market"] or None
+        )
+
+        districts = sorted(options["District"].dropna().unique().tolist())
+        markets = sorted(options["Market"].dropna().unique().tolist())
+        varieties = sorted(options["Variety"].dropna().unique().tolist())
+        grades = sorted(options["Grade"].dropna().unique().tolist())
+
+    return render_template(
+        "farmer/price_prediction.html",
+        crops=crops,
+        districts=districts,
+        markets=markets,
+        varieties=varieties,
+        grades=grades,
+        selected=selected,
+        result=result,
+        error=error,
+        max_prediction_date=max_prediction_date
+    )
+
+@app.route("/farmer/crop-price-options")
+def crop_price_options():
+
+    if "user_id" not in session:
+        return jsonify({"error": "Login required"}), 401
+
+    if session.get("role") != "farmer":
+        return jsonify({"error": "Access denied"}), 403
+
+    commodity = request.args.get("commodity", "").strip()
+
+    if not commodity or commodity not in get_crop_options():
+        return jsonify({"error": "Invalid crop selection"}), 400
+
+    options = get_filter_options(commodity)
+
+    return jsonify(
+        options.fillna("").to_dict(orient="records")
+    )
 
 
 @app.route("/farmer/crop-demand")

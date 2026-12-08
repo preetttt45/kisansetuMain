@@ -1,0 +1,236 @@
+
+{% extends "base.html" %}
+
+{% block content %}
+<div class="container mt-4 mb-5">
+
+    <div class="mb-4">
+        <h2>Crop Price Prediction</h2>
+        <p class="text-muted">
+            Predict agricultural market prices using historical Haryana mandi data.
+        </p>
+    </div>
+
+    {% if error %}
+    <div class="alert alert-danger">{{ error }}</div>
+    {% endif %}
+
+    <div class="card shadow-sm">
+        <div class="card-body p-4">
+
+            <form method="POST">
+
+                <div class="row g-3">
+
+                    <div class="col-md-6">
+                        <label class="form-label">Select Crop</label>
+                        <select id="commodity" name="commodity" class="form-select" required>
+                            <option value="">Choose crop</option>
+                            {% for crop in crops %}
+                            <option value="{{ crop }}"
+                                {% if selected.commodity == crop %}selected{% endif %}>
+                                {{ crop }}
+                            </option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <div class="col-md-6">
+                        <label class="form-label">District</label>
+                        <select id="district" name="district" class="form-select" required>
+                            <option value="">Choose district</option>
+                            {% for district in districts %}
+                            <option value="{{ district }}"
+                                {% if selected.district == district %}selected{% endif %}>
+                                {{ district }}
+                            </option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <div class="col-md-6">
+                        <label class="form-label">Mandi / Market</label>
+                        <select id="market" name="market" class="form-select" required>
+                            <option value="">Choose market</option>
+                            {% for market in markets %}
+                            <option value="{{ market }}"
+                                {% if selected.market == market %}selected{% endif %}>
+                                {{ market }}
+                            </option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <div class="col-md-6">
+                        <label class="form-label">Variety</label>
+                        <select id="variety" name="variety" class="form-select" required>
+                            <option value="">Choose variety</option>
+                            {% for variety in varieties %}
+                            <option value="{{ variety }}"
+                                {% if selected.variety == variety %}selected{% endif %}>
+                                {{ variety }}
+                            </option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <div class="col-md-6">
+                        <label class="form-label">Grade</label>
+                        <select id="grade" name="grade" class="form-select" required>
+                            <option value="">Choose grade</option>
+                            {% for grade in grades %}
+                            <option value="{{ grade }}"
+                                {% if selected.grade == grade %}selected{% endif %}>
+                                {{ grade }}
+                            </option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <div class="col-md-6">
+                        <label class="form-label">Prediction Date</label>
+                        <input
+                            type="date"
+                            name="prediction_date"
+                            class="form-control"
+                            value="{{ selected.prediction_date }}"
+                            min="2020-01-02"
+                            max="{{ max_prediction_date }}"
+                            required>
+                    </div>
+
+                </div>
+
+                <button type="submit" class="btn btn-success mt-4">
+                    Predict Crop Price
+                </button>
+
+            </form>
+        </div>
+    </div>
+
+    {% if result %}
+    <div class="card shadow-sm mt-4">
+        <div class="card-body p-4">
+
+            <h4 class="mb-3">Prediction Result</h4>
+
+            <div class="alert alert-success">
+                <div class="text-muted">Estimated Modal Price</div>
+                <h2 class="mb-0">
+                    ₹{{ "%.2f"|format(result.predicted_price) }}
+                </h2>
+                <small>Prediction date: {{ result.prediction_date }}</small>
+            </div>
+
+            <div class="row">
+                <div class="col-md-6">
+                    <p><strong>Previous available price:</strong>
+                        ₹{{ "%.2f"|format(result.previous_price) }}
+                    </p>
+                </div>
+                <div class="col-md-6">
+                    <p><strong>Market:</strong> {{ selected.market }}</p>
+                </div>
+            </div>
+
+            <p class="text-muted small">
+                This is an estimated price based on historical mandi data,
+                not a guaranteed market price or live mandi quotation.
+            </p>
+
+        </div>
+    </div>
+    {% endif %}
+
+</div>
+
+
+
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+
+    const crop = document.getElementById("commodity");
+    const district = document.getElementById("district");
+    const market = document.getElementById("market");
+    const variety = document.getElementById("variety");
+    const grade = document.getElementById("grade");
+
+    let data = [];
+
+    function populate(select, values, label) {
+        select.innerHTML = `<option value="">Choose ${label}</option>`;
+
+        [...new Set(values)].filter(v => v).sort().forEach(value => {
+            const option = document.createElement("option");
+            option.value = value;
+            option.textContent = value;
+            select.appendChild(option);
+        });
+    }
+
+    crop.addEventListener("change", async function () {
+
+        populate(district, [], "district");
+        populate(market, [], "market");
+        populate(variety, [], "variety");
+        populate(grade, [], "grade");
+
+        if (!crop.value) return;
+
+        try {
+            const response = await fetch(
+                `/farmer/crop-price-options?commodity=${encodeURIComponent(crop.value)}`
+            );
+
+            if (!response.ok) {
+                alert("Could not load crop details.");
+                return;
+            }
+
+            data = await response.json();
+
+            populate(
+                district,
+                data.map(row => row.District),
+                "district"
+            );
+
+        } catch (error) {
+            alert("Error loading district options.");
+        }
+    });
+
+    district.addEventListener("change", function () {
+        const rows = data.filter(row => row.District === district.value);
+
+        populate(market, rows.map(row => row.Market), "market");
+        populate(variety, [], "variety");
+        populate(grade, [], "grade");
+    });
+
+    market.addEventListener("change", function () {
+        const rows = data.filter(row =>
+            row.District === district.value &&
+            row.Market === market.value
+        );
+
+        populate(variety, rows.map(row => row.Variety), "variety");
+        populate(grade, [], "grade");
+    });
+
+    variety.addEventListener("change", function () {
+        const rows = data.filter(row =>
+            row.District === district.value &&
+            row.Market === market.value &&
+            row.Variety === variety.value
+        );
+
+        populate(grade, rows.map(row => row.Grade), "grade");
+    });
+
+});
+</script>
+
+
+{% endblock %}

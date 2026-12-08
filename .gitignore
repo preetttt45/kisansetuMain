@@ -4,3 +4,4 @@ __pycache__/
 .env
 .vscode/
 database/kesansetu.db
+dataset/historical_mandi/
